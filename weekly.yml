@@ -1,0 +1,48 @@
+name: weekly-etf-watch
+
+on:
+  schedule:
+    - cron: "30 8 * * 5"   # 매주 금요일 08:30 UTC = 17:30 KST (장 마감 후)
+  workflow_dispatch:        # Actions 탭에서 수동 실행
+  push:
+    paths:
+      - "data/inbox/**"     # 운용사 파일을 올리면 바로 반영
+      - "etfs.json"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: etf-watch
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Build report
+        run: python scripts/build.py
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+
+      - name: Commit snapshots and report
+        run: |
+          git config user.name "etf-watch-bot"
+          git config user.email "etf-watch-bot@users.noreply.github.com"
+          git add data docs
+          if git diff --cached --quiet; then
+            echo "변경 없음"
+          else
+            git commit -m "update: $(date -u +%Y-%m-%d)"
+            git push
+          fi

@@ -1,0 +1,6 @@
+{
+  "change_threshold": 0.3,
+  "etfs": [
+    { "ticker": "441800", "source": "pykrx" }
+  ]
+}
