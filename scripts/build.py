@@ -425,7 +425,7 @@ def render_etf(etf, name, snaps, cmp_df, cur_date, prev_date, trend, thr, warnin
     # 전체 구성종목
     held = cmp_df[cmp_df["status"] != "out"].sort_values("weight", ascending=False)
     maxw = max(held["weight"].max(), 0.01) if len(held) else 1
-    h.append(f'<details><summary>전체 구성종목 ({len(held)})</summary>')
+    h.append(f'<details open><summary>전체 구성종목 ({len(held)})</summary>')
     h.append('<div class="scroll"><table><thead><tr><th>종목</th><th>비중</th>'
              "<th>수량</th><th>전 비교일 대비</th></tr></thead><tbody>")
     for _, r in held.iterrows():
