@@ -32,7 +32,6 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 KST = timezone(timedelta(hours=9))
 COLS = ["code", "name", "shares", "amount", "weight"]
-TREND_WEEKS = 6  # 추이 표에 보여줄 최근 스냅샷 수
 
 ALIASES = {
     "code": ["종목코드", "단축코드", "티커", "구성종목코드", "코드", "code"],
@@ -244,40 +243,8 @@ def etf_display_name(etf: dict) -> str:
 
 
 # --------------------------------------------------------------------------
-# 비교
 # --------------------------------------------------------------------------
-def compare(cur: pd.DataFrame, prev: pd.DataFrame | None, thr: float) -> pd.DataFrame:
-    if prev is None:
-        out = cur.copy()
-        out["name_p"] = ""
-        out["weight_p"] = 0.0
-        out["status"] = "none"
-        out["delta"] = 0.0
-        return out
-
-    m = cur.merge(prev, on="code", how="outer", suffixes=("", "_p"), indicator=True)
-    m["name"] = m["name"].fillna(m["name_p"])
-    for c in ("weight", "weight_p", "shares", "shares_p"):
-        m[c] = m[c].fillna(0.0)
-    m["delta"] = m["weight"] - m["weight_p"]
-
-    def status(r):
-        if r["_merge"] == "left_only":
-            return "new"
-        if r["_merge"] == "right_only":
-            return "out"
-        if r["delta"] >= thr:
-            return "up"
-        if r["delta"] <= -thr:
-            return "down"
-        return "same"
-
-    m["status"] = m.apply(status, axis=1)
-    return m
-
-
-# --------------------------------------------------------------------------
-# HTML
+# 스타일
 # --------------------------------------------------------------------------
 CSS = """
 :root{
@@ -300,6 +267,15 @@ main{max-width:980px;margin:0 auto;padding:32px 20px 64px}
 h1{font-size:1.5rem;margin:0 0 4px;letter-spacing:-.01em}
 h2{font-size:1.2rem;margin:0}
 h3{font-size:1rem;margin:28px 0 10px}
+h4{font-size:.95rem;margin:0 0 6px;font-weight:600}
+.picker{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin:14px 0 6px;padding:12px 14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font-size:.9rem}
+.picker label{display:flex;align-items:center;gap:6px;font-weight:600}
+.picker select,.picker input{font:inherit;font-weight:400;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+.picker input{width:64px}
+.picker select:focus-visible,.picker input:focus-visible{outline:2px solid var(--down);outline-offset:2px}
+.hint{color:var(--sub);font-size:.84rem}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px}
+@media (max-width:700px){.pair{grid-template-columns:1fr}}
 .lead{color:var(--sub);margin:0 0 28px;font-size:.92rem}
 .etf{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px 22px 26px;margin-bottom:28px}
 .etf header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
@@ -331,134 +307,177 @@ footer{color:var(--sub);font-size:.82rem;margin-top:8px}
 @media (max-width:560px){main{padding:20px 12px 48px}.etf{padding:16px 12px 20px}}
 """
 
-TAG_LABEL = {"new": "신규 편입", "out": "편출", "up": "비중 확대", "down": "비중 축소"}
-
-
+# --------------------------------------------------------------------------
+# HTML  (비교는 브라우저에서 계산: 모든 스냅샷을 페이지에 넣고 날짜 선택 시 즉시 다시 그림)
+# --------------------------------------------------------------------------
 def esc(x) -> str:
     return html.escape(str(x))
 
 
-def ymd_fmt(ymd: str) -> str:
-    return f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
+JS = r"""
+(function () {
+  var DATA = JSON.parse(document.getElementById('etf-data').textContent);
+  var TAG = {new: '신규 편입', out: '편출', up: '비중 확대', down: '비중 축소'};
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+  }
+  function fmtDate(d) { return d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6); }
+  function fmtW(x) { return x.toFixed(2) + '%'; }
+  function fmtN(x) { return Math.round(x).toLocaleString('ko-KR'); }
+  function delta(x) {
+    if (Math.abs(x) < 0.005) return '<span class="zero">0.00%p</span>';
+    return '<span class="' + (x > 0 ? 'pos' : 'neg') + '">' + (x > 0 ? '+' : '') + x.toFixed(2) + '%p</span>';
+  }
+  function label(code, name) {
+    return name && name !== code ? esc(name) + '<small>' + esc(code) + '</small>' : esc(code);
+  }
+  function table(head, rows) {
+    return '<div class="scroll"><table><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function compare(cur, prev, thr) {
+    var pm = {}, seen = {}, rows = [];
+    if (prev) prev.forEach(function (r) { pm[r[0]] = r; });
+    cur.forEach(function (r) {
+      var p = pm[r[0]]; seen[r[0]] = 1;
+      var wp = p ? p[3] : 0, d = r[3] - wp, st = 'none';
+      if (prev) st = !p ? 'new' : d >= thr - 1e-9 ? 'up' : d <= -thr + 1e-9 ? 'down' : 'same';
+      rows.push({code: r[0], name: r[1] || (p && p[1]) || '', shares: r[2], w: r[3], wp: wp, d: d, st: st});
+    });
+    if (prev) prev.forEach(function (p) {
+      if (!seen[p[0]]) rows.push({code: p[0], name: p[1], shares: 0, w: 0, wp: p[3], d: -p[3], st: 'out'});
+    });
+    return rows;
+  }
+
+  function render(sec, etf) {
+    var out = sec.querySelector('.out');
+    var cur = sec.querySelector('.sel-cur').value;
+    var prev = sec.querySelector('.sel-prev').value;
+    var thr = parseFloat(sec.querySelector('.thr').value);
+    if (isNaN(thr) || thr < 0) thr = 0;
+    var rows = compare(etf.snaps[cur], prev ? etf.snaps[prev] : null, thr);
+    var h = [];
+
+    if (prev) {
+      var cnt = {new: 0, out: 0, up: 0, down: 0, held: 0};
+      rows.forEach(function (r) { if (cnt[r.st] !== undefined) cnt[r.st]++; if (r.st !== 'out') cnt.held++; });
+      h.push('<ul class="summary"><li>신규 편입 <b>' + cnt['new'] + '</b></li><li>편출 <b>' + cnt.out +
+        '</b></li><li>비중 확대 <b>' + cnt.up + '</b></li><li>비중 축소 <b>' + cnt.down +
+        '</b></li><li>보유 종목 <b>' + cnt.held + '</b></li></ul>');
+    } else {
+      h.push('<p class="empty">비교할 이전 데이터가 없어 구성종목만 표시합니다.</p>');
+    }
+
+    // 1) 전체 구성종목
+    var held = rows.filter(function (r) { return r.st !== 'out'; }).sort(function (a, b) { return b.w - a.w; });
+    var maxw = held.length ? Math.max(held[0].w, 0.01) : 1;
+    h.push('<h3>전체 구성종목 (' + held.length + ')</h3>');
+    h.push(table('<th>종목</th><th>비중</th><th>수량</th>' + (prev ? '<th>비교일 대비</th>' : ''),
+      held.map(function (r) {
+        var d = '';
+        if (prev) d = '<td>' + (r.st === 'new' ? '<span class="tag new">신규</span>' : delta(r.d)) + '</td>';
+        return '<tr><td class="name">' + label(r.code, r.name) + '</td><td class="w"><span class="wcell">' +
+          '<span class="bar" style="width:' + Math.round(r.w / maxw * 100) + 'px"></span>' + fmtW(r.w) +
+          '</span></td><td>' + fmtN(r.shares) + '</td>' + d + '</tr>';
+      }).join('')));
+
+    if (prev) {
+      // 2) 신규 편입 / 편출
+      h.push('<h3>신규 편입 / 편출</h3><div class="pair">');
+      [['new', '신규 편입', 'w', '기준일 비중', '신규 편입된 종목이 없습니다.'],
+       ['out', '편출', 'wp', '비교일 비중', '편출된 종목이 없습니다.']].forEach(function (c) {
+        var sub = rows.filter(function (r) { return r.st === c[0]; }).sort(function (a, b) { return b[c[2]] - a[c[2]]; });
+        h.push('<div class="half"><h4><span class="tag ' + c[0] + '">' + c[1] + '</span> ' + sub.length + '종목</h4>');
+        h.push(sub.length ? table('<th>종목</th><th>' + c[3] + '</th>', sub.map(function (r) {
+          return '<tr><td class="name">' + label(r.code, r.name) + '</td><td>' + fmtW(r[c[2]]) + '</td></tr>';
+        }).join('')) : '<p class="empty">' + c[4] + '</p>');
+        h.push('</div>');
+      });
+      h.push('</div>');
+
+      // 3) 비중 변화
+      h.push('<h3>비중 변화 (' + thr + '%p 이상)</h3>');
+      var ch = rows.filter(function (r) { return r.st === 'up' || r.st === 'down'; })
+        .sort(function (a, b) { return Math.abs(b.d) - Math.abs(a.d); });
+      h.push(ch.length ? table('<th>종목</th><th>구분</th><th>비교일 비중</th><th>기준일 비중</th><th>변화</th>',
+        ch.map(function (r) {
+          return '<tr><td class="name">' + label(r.code, r.name) + '</td><td><span class="tag ' + r.st + '">' + TAG[r.st] +
+            '</span></td><td>' + fmtW(r.wp) + '</td><td>' + fmtW(r.w) + '</td><td>' + delta(r.d) + '</td></tr>';
+        }).join('')) : '<p class="empty">기준 이상으로 비중이 달라진 종목이 없습니다.</p>');
+    }
+    out.innerHTML = h.join('');
+  }
+
+  function fillPrev(sec, etf, keep) {
+    var cur = sec.querySelector('.sel-cur').value;
+    var sel = sec.querySelector('.sel-prev');
+    var earlier = etf.dates.filter(function (d) { return d < cur; });  // 최신순 정렬 상태
+    sel.innerHTML = earlier.length
+      ? earlier.map(function (d) { return '<option value="' + d + '">' + fmtDate(d) + '</option>'; }).join('')
+      : '<option value="">이전 데이터 없음</option>';
+    if (keep && earlier.indexOf(keep) >= 0) sel.value = keep;  // 이전 선택 유지, 아니면 바로 직전 날짜
+  }
+
+  document.querySelectorAll('section.etf[data-ticker]').forEach(function (sec) {
+    var etf = DATA[sec.getAttribute('data-ticker')];
+    if (!etf || !etf.dates.length) return;
+    var selCur = sec.querySelector('.sel-cur');
+    selCur.innerHTML = etf.dates.map(function (d) { return '<option value="' + d + '">' + fmtDate(d) + '</option>'; }).join('');
+    fillPrev(sec, etf);
+    selCur.addEventListener('change', function () { fillPrev(sec, etf); render(sec, etf); });
+    sec.querySelector('.sel-prev').addEventListener('change', function () { render(sec, etf); });
+    sec.querySelector('.thr').addEventListener('input', function () { render(sec, etf); });
+    render(sec, etf);
+  });
+})();
+"""
 
 
-def w_fmt(x: float) -> str:
-    return f"{x:.2f}%"
-
-
-def delta_html(x: float) -> str:
-    if abs(x) < 0.005:
-        return '<span class="zero">0.00%p</span>'
-    cls = "pos" if x > 0 else "neg"
-    return f'<span class="{cls}">{x:+.2f}%p</span>'
-
-
-def code_label(code: str, name: str) -> str:
-    if name and name != code:
-        return f'{esc(name)}<small>{esc(code)}</small>'
-    return esc(code)
-
-
-def render_etf(etf, name, snaps, cmp_df, cur_date, prev_date, trend, thr, warning):
-    h = [f'<section class="etf" id="etf-{esc(etf["ticker"])}">']
-    h.append(f'<header><h2>{esc(name)}</h2><span class="code">{esc(etf["ticker"])}</span></header>')
-
-    if cur_date is None:
-        h.append('<p class="empty">저장된 데이터가 없습니다.</p>')
-        if warning:
-            h.append(f'<div class="notice">{esc(warning)}</div>')
-        h.append("</section>")
-        return "\n".join(h)
-
-    if prev_date:
-        h.append(f'<p class="dates">기준일 {ymd_fmt(cur_date)}, 비교일 {ymd_fmt(prev_date)}</p>')
-    else:
-        h.append(f'<p class="dates">기준일 {ymd_fmt(cur_date)}. 비교할 이전 데이터가 아직 없습니다.</p>')
+def render_section(etf: dict, name: str, n_snaps: int, thr: float, warning: str) -> str:
+    h = [f'<section class="etf" id="etf-{esc(etf["ticker"])}" data-ticker="{esc(etf["ticker"])}">',
+         f'<header><h2>{esc(name)}</h2><span class="code">{esc(etf["ticker"])}</span></header>']
     if warning:
         h.append(f'<div class="notice">{esc(warning)}</div>')
-
-    counts = cmp_df["status"].value_counts().to_dict()
-    if prev_date:
-        h.append(
-            '<ul class="summary">'
-            f'<li>신규 편입 <b>{counts.get("new", 0)}</b></li>'
-            f'<li>편출 <b>{counts.get("out", 0)}</b></li>'
-            f'<li>비중 확대 <b>{counts.get("up", 0)}</b></li>'
-            f'<li>비중 축소 <b>{counts.get("down", 0)}</b></li>'
-            f'<li>보유 종목 <b>{int((cmp_df["status"] != "out").sum())}</b></li>'
-            "</ul>"
-        )
-
-        # 변동 내역
-        h.append(f"<h3>변동 내역 (비중 변화 {thr:g}%p 이상)</h3>")
-        ch = cmp_df[cmp_df["status"].isin(["new", "out", "up", "down"])].copy()
-        if ch.empty:
-            h.append('<p class="empty">기준 이상으로 달라진 종목이 없습니다.</p>')
-        else:
-            ch["abs"] = ch["delta"].abs()
-            ch = ch.sort_values("abs", ascending=False)
-            h.append('<div class="scroll"><table><thead><tr><th>종목</th><th>구분</th>'
-                     "<th>비교일 비중</th><th>기준일 비중</th><th>변화</th></tr></thead><tbody>")
-            for _, r in ch.iterrows():
-                h.append(
-                    f'<tr><td class="name">{code_label(r["code"], r["name"])}</td>'
-                    f'<td><span class="tag {r["status"]}">{TAG_LABEL[r["status"]]}</span></td>'
-                    f'<td>{w_fmt(r["weight_p"])}</td><td>{w_fmt(r["weight"])}</td>'
-                    f'<td>{delta_html(r["delta"])}</td></tr>'
-                )
-            h.append("</tbody></table></div>")
-
-    # 최근 추이
-    if trend is not None and len(trend.columns) >= 2:
-        h.append("<h3>상위 10종목 비중 추이</h3>")
-        h.append('<div class="scroll"><table><thead><tr><th>종목</th>')
-        for c in trend.columns:
-            h.append(f"<th>{ymd_fmt(c)[2:]}</th>")
-        h.append("</tr></thead><tbody>")
-        for (code, nm), row in trend.iterrows():
-            h.append(f'<tr><td class="name">{code_label(code, nm)}</td>')
-            for v in row:
-                h.append(f"<td>{'-' if pd.isna(v) else w_fmt(v)}</td>")
-            h.append("</tr>")
-        h.append("</tbody></table></div>")
-
-    # 전체 구성종목
-    held = cmp_df[cmp_df["status"] != "out"].sort_values("weight", ascending=False)
-    maxw = max(held["weight"].max(), 0.01) if len(held) else 1
-    h.append(f'<details open><summary>전체 구성종목 ({len(held)})</summary>')
-    h.append('<div class="scroll"><table><thead><tr><th>종목</th><th>비중</th>'
-             "<th>수량</th><th>전 비교일 대비</th></tr></thead><tbody>")
-    for _, r in held.iterrows():
-        bar = f'<span class="bar" style="width:{r["weight"] / maxw * 100:.0f}px"></span>'
-        d = delta_html(r["delta"]) if prev_date and r["status"] != "new" else (
-            '<span class="tag new">신규</span>' if prev_date else "-")
-        h.append(
-            f'<tr><td class="name">{code_label(r["code"], r["name"])}</td>'
-            f'<td class="w"><span class="wcell">{bar}{w_fmt(r["weight"])}</span></td>'
-            f'<td>{r["shares"]:,.0f}</td><td>{d}</td></tr>'
-        )
-    h.append("</tbody></table></div></details>")
+    if n_snaps == 0:
+        h.append('<p class="empty">저장된 데이터가 없습니다.</p></section>')
+        return "\n".join(h)
+    h.append(
+        '<div class="picker">'
+        '<label>기준일 <select class="sel-cur"></select></label>'
+        '<label>비교일 <select class="sel-prev"></select></label>'
+        f'<label>변화 기준 <input class="thr" type="number" min="0" step="0.1" value="{thr:g}"> %p 이상</label>'
+        f'<span class="hint">저장된 날짜 {n_snaps}개</span>'
+        "</div>"
+        '<div class="out"></div>'
+    )
     h.append("</section>")
     return "\n".join(h)
 
 
-def render_page(sections: list[str], generated: str) -> str:
+def render_page(sections: list[str], payload: dict, generated: str) -> str:
+    data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     return f"""<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ETF 구성종목 주간 점검</title>
+<title>ETF 구성종목 점검</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>{CSS}</style>
 </head>
 <body>
 <main>
-<h1>ETF 구성종목 주간 점검</h1>
-<p class="lead">한국 시장 관례에 맞춰 비중이 늘면 빨강, 줄면 파랑으로 표시합니다.</p>
+<h1>ETF 구성종목 점검</h1>
+<p class="lead">기준일과 비교일을 골라 원하는 날짜끼리 비교할 수 있습니다. 비중이 늘면 빨강, 줄면 파랑으로 표시합니다.</p>
 {chr(10).join(sections)}
 <footer>생성 시각 {esc(generated)} (KST)</footer>
 </main>
+<script id="etf-data" type="application/json">{data_json}</script>
+<script>{JS}</script>
 </body>
 </html>
 """
@@ -470,7 +489,7 @@ def render_page(sections: list[str], generated: str) -> str:
 def run(data_dir: Path, out_path: Path, config: dict, offline: bool = False) -> None:
     thr = float(config.get("change_threshold", 0.3))
     now = datetime.now(KST)
-    sections, problems = [], []
+    sections, problems, payload = [], [], {}
 
     for etf in config["etfs"]:
         t = etf["ticker"]
@@ -502,38 +521,27 @@ def run(data_dir: Path, out_path: Path, config: dict, offline: bool = False) -> 
 
         snaps = list_snapshots(data_dir, t)
         name = etf_display_name(etf) if not offline else (etf.get("name") or t)
-        if not snaps:
-            sections.append(render_etf(etf, name, snaps, None, None, None, None, thr, warning))
-            continue
 
-        cur_date = snaps[-1]
-        prev_date = snaps[-2] if len(snaps) >= 2 else None
-        cur = load_snapshot(data_dir, t, cur_date)
-        prev = load_snapshot(data_dir, t, prev_date) if prev_date else None
-        cmp_df = compare(cur, prev, thr)
-
-        # 상위 10종목 추이
-        trend = None
-        recent = snaps[-TREND_WEEKS:]
-        if len(recent) >= 2:
-            top = cur.sort_values("weight", ascending=False).head(10)
-            frames = {}
-            for d in recent:
-                s = load_snapshot(data_dir, t, d).set_index("code")["weight"]
-                frames[d] = s
-            tr = pd.DataFrame(frames).reindex(top["code"])
-            tr.index = pd.MultiIndex.from_arrays([top["code"].values, top["name"].values])
-            trend = tr
-
-        sections.append(render_etf(etf, name, snaps, cmp_df, cur_date, prev_date, trend, thr, warning))
+        # 저장된 모든 날짜를 페이지에 넣는다 (최신순)
+        dates = sorted(snaps, reverse=True)
+        snap_map = {}
+        for d in dates:
+            df = load_snapshot(data_dir, t, d)
+            snap_map[d] = [
+                [r.code, r.name, round(float(r.shares), 2), round(float(r.weight), 4)]
+                for r in df.itertuples()
+            ]
+        payload[t] = {"name": name, "dates": dates, "snaps": snap_map}
+        sections.append(render_section(etf, name, len(dates), thr, warning))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(render_page(sections, now.strftime("%Y-%m-%d %H:%M")), encoding="utf-8")
+    out_path.write_text(render_page(sections, payload, now.strftime("%Y-%m-%d %H:%M")), encoding="utf-8")
     print(f"-> {out_path}")
 
     # GitHub Actions 화면에 경고로 표시
     for p in problems:
         print(f"::warning::{p}")
+
 
 
 def make_demo(data_dir: Path) -> dict:
