@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ETF 구성종목 주간 점검</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+:root{
+  --bg:#f2f4f7; --panel:#ffffff; --ink:#18232f; --sub:#5d6b7a; --line:#dde2e8;
+  --up:#d1322c; --up-bg:#fbe9e8; --down:#1f5fc4; --down-bg:#e6eefb;
+  --new:#0e7a5f; --new-bg:#def3ec; --out:#6b4aa8; --out-bg:#ece6f6; --bar:#b9c6d6;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#11171d; --panel:#18212a; --ink:#e6ebf0; --sub:#93a0ae; --line:#2a3541;
+    --up:#ff6b64; --up-bg:#3a1f1f; --down:#6aa3ff; --down-bg:#1b2b45;
+    --new:#4cd1a6; --new-bg:#15332b; --out:#b69cf0; --out-bg:#2a2340; --bar:#3a4a5c;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);line-height:1.55;
+  font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:1.5rem;margin:0 0 4px;letter-spacing:-.01em}
+h2{font-size:1.2rem;margin:0}
+h3{font-size:1rem;margin:28px 0 10px}
+.lead{color:var(--sub);margin:0 0 28px;font-size:.92rem}
+.etf{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px 22px 26px;margin-bottom:28px}
+.etf header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
+.code{color:var(--sub);font-variant-numeric:tabular-nums}
+.dates{color:var(--sub);font-size:.88rem;margin:4px 0 14px}
+.summary{display:flex;flex-wrap:wrap;gap:8px 22px;margin:0 0 6px;padding:0;list-style:none;font-size:.95rem}
+.summary b{font-variant-numeric:tabular-nums;font-size:1.05rem}
+.notice{background:var(--up-bg);color:var(--up);border-radius:6px;padding:10px 12px;margin:12px 0;font-size:.9rem}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.92rem;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--sub);font-size:.84rem}
+td.name{white-space:normal;min-width:150px}
+td.name small{color:var(--sub);margin-left:6px}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:.8rem;font-weight:600}
+.tag.new{color:var(--new);background:var(--new-bg)}
+.tag.out{color:var(--out);background:var(--out-bg)}
+.tag.up{color:var(--up);background:var(--up-bg)}
+.tag.down{color:var(--down);background:var(--down-bg)}
+.pos{color:var(--up)} .neg{color:var(--down)} .zero{color:var(--sub)}
+td.w{min-width:170px}
+.wcell{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.bar{display:block;height:6px;border-radius:3px;background:var(--bar);flex:none}
+details summary{cursor:pointer;font-weight:600;margin:28px 0 10px}
+details summary:focus-visible{outline:2px solid var(--down);outline-offset:3px}
+.empty{color:var(--sub);margin:6px 0}
+footer{color:var(--sub);font-size:.82rem;margin-top:8px}
+@media (max-width:560px){main{padding:20px 12px 48px}.etf{padding:16px 12px 20px}}
+</style>
+</head>
+<body>
+<main>
+<h1>ETF 구성종목 주간 점검</h1>
+<p class="lead">한국 시장 관례에 맞춰 비중이 늘면 빨강, 줄면 파랑으로 표시합니다.</p>
+<section class="etf" id="etf-441800">
+<header><h2>441800</h2><span class="code">441800</span></header>
+<p class="empty">저장된 데이터가 없습니다.</p>
+<div class="notice">KRX_ID / KRX_PW 가 설정되지 않아 KRX 에서 수집하지 못했습니다. 저장소 Secrets 에 등록하세요 (README 참고).</div>
+</section>
+<footer>생성 시각 2026-12-10 13:45 (KST)</footer>
+</main>
+</body>
+</html>
